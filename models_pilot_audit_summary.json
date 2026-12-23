@@ -1,0 +1,24 @@
+{
+  "audit": {
+    "n_rows": 156,
+    "missing_rate": {
+      "week": 0.0,
+      "temp_c": 0.0,
+      "rain_mm": 0.0,
+      "temp_lag3": 0.0,
+      "rain_lag5": 0.0,
+      "suitability": 0.0,
+      "true_incidence": 0.0,
+      "reporting_prob_true": 0.0,
+      "reported_cases": 0.0
+    },
+    "corr_reported_vs_temp_lag3": -0.0077,
+    "corr_reported_vs_rain_lag5": 0.4351,
+    "effective_reporting_ratio": 0.2763
+  },
+  "comparison": {
+    "mae_persistence_baseline": 3.782,
+    "mae_climate_prototype": 3.675,
+    "relative_mae_reduction_pct": 2.82
+  }
+}
