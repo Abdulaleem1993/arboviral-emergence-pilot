@@ -13,6 +13,12 @@ Aligned with the NU-LSHTM Joint PhD Proposal (2027/28 entry):
 - `models_pilot_lag_and_observation.py` — Synthetic pilot script (156-week lags + binomial under-reporting observation layer).
 - `models_pilot_synthetic_series.csv` — Illustrative weekly series for pipeline verification.
 - `models_pilot_audit_summary.json` — Audit diagnostics and baseline-vs-prototype MAE summary.
+- `pilot_lag_observation_comparison.png` — Visual comparison of synthetic true incidence, lagged/under-reported observations, and the pilot lag- and coverage-adjusted prototype.
+
+## Pilot Surveillance & Reporting-Delay Comparison
+![Arboviral Emergence Pilot: Lag and Observation Comparison](pilot_lag_observation_comparison.png)
+
+Illustrative comparison showing synthetic true incidence against delayed, under-reported observations (2-week reporting lag, 62% reporting probability) and the pilot lag- and coverage-adjusted prototype.
 
 ## Reproducibility Rules
 1. Never commit restricted surveillance or licensed mobility tables.
