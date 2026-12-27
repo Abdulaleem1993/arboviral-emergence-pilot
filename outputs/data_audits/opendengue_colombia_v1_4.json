@@ -1,0 +1,24 @@
+{
+  "dataset": "OpenDengue national extract",
+  "version": "1.4",
+  "country": "COLOMBIA",
+  "input_rows_for_country": 723,
+  "weekly_rows": 679,
+  "non_weekly_rows_for_country": 44,
+  "invalid_weekly_rows": 0,
+  "duplicate_week_start_rows": 0,
+  "intervals_not_seven_days": 0,
+  "temporal_resolution_counts": {
+    "Week": 679,
+    "Year": 44
+  },
+  "first_week_start": "2009-01-04",
+  "last_week_start": "2025-12-28",
+  "calendar_weeks_without_weekly_resolution_record": 208,
+  "reported_cases_total": 1334777,
+  "source": "https://github.com/OpenDengue/master-repo/tree/86c2dbc23c152cc6f9adffde416686ea59dbf699/data/releases/V1.4",
+  "source_csv_url": "https://github.com/OpenDengue/master-repo/raw/86c2dbc23c152cc6f9adffde416686ea59dbf699/data/releases/V1.4/National_extract_V1_4.zip",
+  "license": "CC BY-SA 4.0",
+  "citation": "Clarke J, Lim A, Gupte P, et al. A global dataset of publicly available dengue case count data. Sci Data. 2024;11:296. OpenDengue data version 1.4, Figshare DOI: 10.6084/m9.figshare.24259573.",
+  "interpretation": "Reported dengue counts are not latent infections. Calendar weeks without a weekly-resolution row may have a monthly/yearly record; they are not necessarily missing data. This audit does not estimate under-reporting or establish climate causality."
+}

@@ -1,24 +1,90 @@
 {
-  "audit": {
-    "n_rows": 156,
-    "missing_rate": {
-      "week": 0.0,
-      "temp_c": 0.0,
-      "rain_mm": 0.0,
-      "temp_lag3": 0.0,
-      "rain_lag5": 0.0,
-      "suitability": 0.0,
-      "true_incidence": 0.0,
-      "reporting_prob_true": 0.0,
-      "reported_cases": 0.0
-    },
-    "corr_reported_vs_temp_lag3": -0.0077,
-    "corr_reported_vs_rain_lag5": 0.4351,
-    "effective_reporting_ratio": 0.2763
+  "status": "synthetic proof-of-concept; not calibrated or for forecasting",
+  "seed": 42,
+  "weeks": 156,
+  "simulation_parameters": {
+    "host_population": 100000,
+    "importations_per_week": 0.03,
+    "establishment_threshold_peak_infectious_hosts": 25
   },
-  "comparison": {
-    "mae_persistence_baseline": 3.782,
-    "mae_climate_prototype": 3.675,
-    "relative_mae_reduction_pct": 2.82
+  "species_parameters": {
+    "ae_aegypti": {
+      "name": "Aedes aegypti",
+      "t_min_c": 10.0,
+      "t_opt_c": 29.0,
+      "t_max_c": 40.0,
+      "biting_opt_c": 29.0,
+      "survival_opt_c": 26.0,
+      "vector_host_ratio": 1.5,
+      "transmission_host_to_vector": 0.26,
+      "transmission_vector_to_host": 0.26,
+      "eip_days_at_optimum": 10.0,
+      "host_incubation_days": 5.0,
+      "host_infectious_days": 5.0,
+      "daily_biting_rate_at_optimum": 0.3
+    },
+    "ae_albopictus": {
+      "name": "Aedes albopictus",
+      "t_min_c": 8.0,
+      "t_opt_c": 27.0,
+      "t_max_c": 38.0,
+      "biting_opt_c": 27.0,
+      "survival_opt_c": 25.0,
+      "vector_host_ratio": 1.5,
+      "transmission_host_to_vector": 0.26,
+      "transmission_vector_to_host": 0.26,
+      "eip_days_at_optimum": 10.0,
+      "host_incubation_days": 5.0,
+      "host_infectious_days": 5.0,
+      "daily_biting_rate_at_optimum": 0.3
+    }
+  },
+  "monte_carlo": {
+    "ae_aegypti": {
+      "species": "Aedes aegypti",
+      "replicates": 100,
+      "establishment_threshold_peak_infectious_hosts": 25,
+      "estimated_establishment_probability": 0.4,
+      "establishment_probability_95pct_wilson_interval": [
+        0.3094,
+        0.498
+      ],
+      "estimated_end_of_series_fadeout_probability": 0.35,
+      "median_peak_infectious_hosts": 3.5
+    },
+    "ae_albopictus": {
+      "species": "Aedes albopictus",
+      "replicates": 100,
+      "establishment_threshold_peak_infectious_hosts": 25,
+      "estimated_establishment_probability": 0.5,
+      "establishment_probability_95pct_wilson_interval": [
+        0.4038,
+        0.5962
+      ],
+      "estimated_end_of_series_fadeout_probability": 0.24,
+      "median_peak_infectious_hosts": 18.5
+    }
+  },
+  "observation_model": {
+    "family": "binomial",
+    "negative_binomial_dispersion": null,
+    "reporting_probability_assumed": 0.28,
+    "fixed_delay_weeks_assumed": 2,
+    "bayesian_delay_reporting_posterior": {
+      "delay_probabilities_weeks": {
+        "0": 0.0,
+        "1": 0.0,
+        "2": 1.0
+      },
+      "delay_prior": "uniform over candidate integer-week lags",
+      "reporting_probability_posterior_mean": 0.4277,
+      "reporting_probability_95pct_interval": [
+        0.1885,
+        0.6841
+      ],
+      "posterior_draws": 20000
+    },
+    "posterior_note": null,
+    "reports_after_simulation_horizon": 0
   }
 }

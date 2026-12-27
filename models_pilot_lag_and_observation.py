@@ -1,7 +1,7 @@
 """
-Pre-Submission Pilot Script: Arboviral Emergence & Lag-Audit Prototype
-Aligned with NU-LSHTM Joint PhD Proposal (2027/28) - Phase 1 & Phase 2 readiness.
-Uses synthetic/illustrative data ONLY (no restricted or raw surveillance records).
+Compatibility entry point for the current mechanistic pilot. The legacy helper
+functions remain available for comparison; execution delegates to the maintained
+model and audit CLI.
 """
 
 import numpy as np
@@ -108,13 +108,6 @@ def baseline_vs_climate_score(df: pd.DataFrame) -> dict:
 
 
 if __name__ == "__main__":
-    df = generate_synthetic_pilot_data()
-    audit = audit_data_quality(df)
-    scores = baseline_vs_climate_score(df)
+    from models_pilot_mechanistic import main
 
-    df.to_csv("models/pilot_synthetic_series.csv", index=False)
-    with open("models/pilot_audit_summary.json", "w", encoding="utf-8") as f:
-        json.dump({"audit": audit, "comparison": scores}, f, indent=2)
-
-    print("Audit Summary:", json.dumps(audit, indent=2))
-    print("Model Comparison:", json.dumps(scores, indent=2))
+    main()
