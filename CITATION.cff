@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+title: "arboviral-emergence-pilot: Stochastic host-vector PoC and OpenDengue audit"
+message: "If you use this software pilot, please cite it as below."
+type: software
+authors:
+  - family-names: Esmail
+    given-names: Abdulaleem Ali Morshed
+    alias: Dr. Abdulaleem Al-Taheri
+    orcid: "https://orcid.org/0000-0001-5605-7581"
+repository-code: "https://github.com/Abdulaleem1993/arboviral-emergence-pilot"
+url: "https://github.com/Abdulaleem1993/arboviral-emergence-pilot/releases/tag/v0.1.0-abdulaleem"
+version: "0.1.0-abdulaleem"
+commit: "3a7765c"
+date-released: "2026-12-27"
+abstract: >
+  Proof-of-concept pre-release merging pilot/poc-v0.1 into main, containing
+  mechanistic stochastic host-vector simulation scripts, observation and lag
+  models, unit tests, CI compatibility updates for numpy and pandas, and an
+  OpenDengue v1.4 Colombia audit. Illustrative, uncalibrated pilot results;
+  not formal epidemiological estimates.
+keywords:
+  - arboviruses
+  - stochastic modeling
+  - host-vector dynamics
+  - OpenDengue
+  - epidemiology
