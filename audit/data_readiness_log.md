@@ -17,3 +17,9 @@ Aligned with the NU-LSHTM Joint PhD Proposal (2027/28 entry):
 - **Reporting separation:** Treat reported cases as an imperfect observation of true incidence (explicit under-reporting / surveillance-noise layer).
 - **Pre-specified lags:** Test lagged temperature and precipitation windows before fitting mechanistic/Bayesian models to avoid post-hoc overfitting.
 - **Data governance:** Keep restricted or licensed records out of the repository; use synthetic pilot outputs (`models_pilot_synthetic_series.csv`) for pipeline verification.
+
+## 3. Current Prototype Boundary
+- `models_pilot_mechanistic.py` now contains a stochastic weekly host–vector prototype for *Ae. aegypti* and *Ae. albopictus*, using illustrative temperature-response curves for development, biting, and survival.
+- Its Beta–Binomial reporting/delay grid is demonstrated only where latent incidence is known in simulation. Case-only surveillance audits do not estimate the unobserved reporting fraction.
+- The OpenDengue v1.4 audit uses Colombia's weekly national records. Gaps in this weekly-resolution series may correspond to monthly/yearly records and are not necessarily missing data.
+- Species curves and transmission settings are placeholders pending literature review, sensitivity analysis, and calibration. The included OpenDengue audit summary is derived metadata; no raw dataset is bundled.
