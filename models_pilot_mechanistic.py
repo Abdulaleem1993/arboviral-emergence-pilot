@@ -9,8 +9,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 import pandas as pd
@@ -42,6 +43,45 @@ SPECIES = {
     ),
 }
 OPENDENGUE_SOURCE_REVISION = "86c2dbc23c152cc6f9adffde416686ea59dbf699"
+# Symptomatic probability used in Hyolim Kang's CHIK_vaccine_impact repository
+# (chikungunya, Brazil). Carried here only as an illustrative default so the
+# burden layer has the same structure; it is not validated for other settings.
+ILLUSTRATIVE_SYMPTOMATIC_FRACTION = 0.524
+
+
+def host_force_of_infection(
+    weekly_bites_per_vector: float,
+    transmission_vector_to_host: float,
+    infectious_vectors: int,
+    host_population: int,
+) -> float:
+    """Weekly per-susceptible-host force of infection (Ross-Macdonald form).
+
+    Total infectious bites per week are ``weekly_bites_per_vector *
+    infectious_vectors``; they are shared across ``host_population`` hosts.
+    The denominator must be the host population, so that vector abundance per
+    host (and hence rainfall/temperature effects on capacity) raises risk.
+    """
+    if host_population < 1:
+        raise ValueError("host_population must be positive.")
+    return (
+        weekly_bites_per_vector
+        * transmission_vector_to_host
+        * infectious_vectors
+        / host_population
+    )
+
+
+def _lagged(values: np.ndarray, lag_weeks: int) -> np.ndarray:
+    """Shift a series forward by ``lag_weeks`` (value at t is the value at t-lag)."""
+    if lag_weeks < 0:
+        raise ValueError("Lags must be non-negative integers.")
+    if lag_weeks == 0:
+        return values
+    shifted = np.empty_like(values)
+    shifted[:lag_weeks] = values[0]
+    shifted[lag_weeks:] = values[:-lag_weeks] if lag_weeks < len(values) else values[0]
+    return shifted
 
 
 def thermal_performance(
@@ -83,23 +123,46 @@ def _integer_counts(values: np.ndarray | list[int], label: str) -> np.ndarray:
     return counts
 
 
-def generate_synthetic_climate(n_weeks: int = 156, seed: int = 42) -> pd.DataFrame:
-    """Create a reproducible seasonal climate series for pipeline tests."""
+def generate_synthetic_climate(
+    n_weeks: int = 156, seed: int = 42, profile: str = "tropical"
+) -> pd.DataFrame:
+    """Create a reproducible seasonal climate series for pipeline tests.
+
+    ``tropical`` is the original warm, wet-season profile. ``temperate`` is a
+    cold-winter / warm-summer profile (week 0 = early January, warmest around
+    week 29) used only to illustrate seasonal emergence windows in non-endemic
+    settings such as parts of Europe and East Asia. Neither is real weather.
+    """
     if n_weeks < 1:
         raise ValueError("n_weeks must be positive.")
+    if profile not in {"tropical", "temperate"}:
+        raise ValueError("profile must be 'tropical' or 'temperate'.")
     rng = np.random.default_rng(seed)
     week = np.arange(n_weeks)
-    temperature = (
-        25.0
-        + 4.5 * np.sin(2 * np.pi * week / 52 - 0.8)
-        + rng.normal(0, 0.8, n_weeks)
-    )
-    rainfall = np.maximum(
-        0,
-        45
-        + 40 * np.sin(2 * np.pi * week / 52 - 1.3)
-        + rng.gamma(2.0, 12.0, n_weeks),
-    )
+    if profile == "tropical":
+        temperature = (
+            25.0
+            + 4.5 * np.sin(2 * np.pi * week / 52 - 0.8)
+            + rng.normal(0, 0.8, n_weeks)
+        )
+        rainfall = np.maximum(
+            0,
+            45
+            + 40 * np.sin(2 * np.pi * week / 52 - 1.3)
+            + rng.gamma(2.0, 12.0, n_weeks),
+        )
+    else:
+        temperature = (
+            13.0
+            + 10.0 * np.sin(2 * np.pi * (week - 16) / 52)
+            + rng.normal(0, 1.2, n_weeks)
+        )
+        rainfall = np.maximum(
+            0,
+            30
+            + 15 * np.sin(2 * np.pi * (week - 22) / 52)
+            + rng.gamma(2.0, 8.0, n_weeks),
+        )
     return pd.DataFrame(
         {"week": week, "temp_c": temperature, "rain_mm": rainfall}
     )
@@ -111,12 +174,46 @@ def simulate_host_vector_series(
     seed: int = 42,
     host_population: int = 100_000,
     importations_per_week: float = 0.03,
+    *,
+    initial_infectious: int = 2,
+    initial_immune_fraction: float = 0.0,
+    vaccination_coverage: float = 0.0,
+    vaccine_efficacy: float = 0.8,
+    introduction_schedule: Sequence[tuple[int, int]] | None = None,
+    temp_lag_weeks: int = 0,
+    rain_lag_weeks: int = 0,
+    species_parameters: SpeciesParameters | None = None,
 ) -> pd.DataFrame:
-    """Simulate weekly stochastic host and mosquito infection compartments."""
-    if species_name not in SPECIES:
-        raise ValueError(f"Unknown species {species_name!r}; choose from {list(SPECIES)}.")
+    """Simulate weekly stochastic host and mosquito infection compartments.
+
+    Beyond the original arguments, the keyword-only options represent the
+    quantities named in the project objectives: prior population immunity
+    (``initial_immune_fraction``), pre-season vaccination as all-or-nothing
+    protection of susceptibles (``vaccination_coverage`` x ``vaccine_efficacy``),
+    explicit single introductions (``introduction_schedule`` of (week, cases)),
+    and pre-specified climate lags. Defaults reproduce the original set-up.
+    """
+    if species_parameters is None:
+        if species_name not in SPECIES:
+            raise ValueError(
+                f"Unknown species {species_name!r}; choose from {list(SPECIES)}."
+            )
+        species = SPECIES[species_name]
+    else:
+        species = species_parameters
     if host_population < 2 or importations_per_week < 0:
         raise ValueError("Population must be at least two and importations non-negative.")
+    if not 0 <= initial_immune_fraction < 1:
+        raise ValueError("initial_immune_fraction must be in [0, 1).")
+    if not 0 <= vaccination_coverage <= 1 or not 0 <= vaccine_efficacy <= 1:
+        raise ValueError("vaccination_coverage and vaccine_efficacy must be in [0, 1].")
+    if not 0 <= initial_infectious <= host_population:
+        raise ValueError("initial_infectious must be between 0 and the host population.")
+    schedule: dict[int, int] = {}
+    for week_index, cases in introduction_schedule or ():
+        if week_index < 0 or cases < 0:
+            raise ValueError("Introduction weeks and sizes must be non-negative.")
+        schedule[int(week_index)] = schedule.get(int(week_index), 0) + int(cases)
     if not {"temp_c", "rain_mm"}.issubset(climate.columns):
         raise ValueError("Climate data must include temp_c and rain_mm columns.")
     if climate.empty or not np.isfinite(
@@ -124,15 +221,32 @@ def simulate_host_vector_series(
     ).all():
         raise ValueError("Climate data must contain finite temperature and rainfall.")
 
-    species = SPECIES[species_name]
     rng = np.random.default_rng(seed)
-    susceptible_h, exposed_h, infectious_h, recovered_h = host_population - 2, 0, 2, 0
+    temperatures = _lagged(climate["temp_c"].to_numpy(dtype=float), temp_lag_weeks)
+    rainfalls = _lagged(climate["rain_mm"].to_numpy(dtype=float), rain_lag_weeks)
+    observed_temperature = climate["temp_c"].to_numpy(dtype=float)
+    observed_rainfall = climate["rain_mm"].to_numpy(dtype=float)
+    week_labels = (
+        climate["week"].to_numpy() if "week" in climate.columns else np.arange(len(climate))
+    )
+
+    recovered_h = int(round(initial_immune_fraction * host_population))
+    infectious_h = initial_infectious
+    vaccinated_h = int(
+        round(
+            vaccination_coverage
+            * vaccine_efficacy
+            * max(0, host_population - recovered_h - infectious_h)
+        )
+    )
+    susceptible_h = host_population - infectious_h - recovered_h - vaccinated_h
+    exposed_h = 0
     susceptible_v, exposed_v, infectious_v = 0, 0, 0
     records: list[dict[str, int | float]] = []
 
-    for row in climate.itertuples(index=False):
-        temperature = float(row.temp_c)
-        rainfall = max(0.0, float(row.rain_mm))
+    for step in range(len(climate)):
+        temperature = float(temperatures[step])
+        rainfall = max(0.0, float(rainfalls[step]))
         development, biting, survival = _thermal_responses(temperature, species)
         rainfall_factor = float(np.clip(0.35 + rainfall / 120.0, 0.2, 1.5))
         habitat_suitability = development * rainfall_factor
@@ -143,13 +257,12 @@ def simulate_host_vector_series(
         if susceptible_v + exposed_v + infectious_v == 0 and vector_capacity > 0:
             susceptible_v = int(rng.binomial(vector_capacity, 0.98))
 
-        total_vectors = susceptible_v + exposed_v + infectious_v
         weekly_bites = species.daily_biting_rate_at_optimum * 7 * biting
-        force_h = (
-            weekly_bites
-            * species.transmission_vector_to_host
-            * infectious_v
-            / max(1, total_vectors)
+        force_h = host_force_of_infection(
+            weekly_bites,
+            species.transmission_vector_to_host,
+            infectious_v,
+            host_population,
         )
         force_v = (
             weekly_bites
@@ -164,7 +277,10 @@ def simulate_host_vector_series(
             rng.binomial(susceptible_v, 1 - math.exp(-max(0.0, force_v)))
         )
         imported = min(
-            susceptible_h, int(rng.poisson(importations_per_week))
+            susceptible_h - new_exposed_h, int(rng.poisson(importations_per_week))
+        )
+        imported += min(
+            susceptible_h - new_exposed_h - imported, schedule.get(step, 0)
         )
         progressed_h = int(
             rng.binomial(exposed_h, 1 - math.exp(-7 / species.host_incubation_days))
@@ -197,9 +313,11 @@ def simulate_host_vector_series(
 
         records.append(
             {
-                "week": int(getattr(row, "week", len(records))),
-                "temp_c": temperature,
-                "rain_mm": rainfall,
+                "week": int(week_labels[step]),
+                "temp_c": float(observed_temperature[step]),
+                "rain_mm": float(observed_rainfall[step]),
+                "temp_c_effective": temperature,
+                "rain_mm_effective": rainfall,
                 "thermal_development": development,
                 "thermal_biting": biting,
                 "thermal_survival": survival,
@@ -208,10 +326,12 @@ def simulate_host_vector_series(
                 "exposed_hosts": exposed_h,
                 "infectious_hosts": infectious_h,
                 "recovered_hosts": recovered_h,
+                "vaccine_protected_hosts": vaccinated_h,
                 "susceptible_vectors": susceptible_v,
                 "exposed_vectors": exposed_v,
                 "infectious_vectors": infectious_v,
                 "imported_infections": imported,
+                "local_infections": new_exposed_h,
                 "true_incidence": progressed_h + imported,
             }
         )
@@ -410,6 +530,239 @@ def run_monte_carlo(
     return summaries
 
 
+def _introduction_replicates(
+    climate: pd.DataFrame,
+    species_name: str,
+    introduction_week: int,
+    introduction_size: int,
+    replicates: int,
+    seed: int,
+    immune_fraction: float,
+    vaccination_coverage: float,
+    vaccine_efficacy: float,
+    temp_lag_weeks: int,
+    rain_lag_weeks: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Run replicate single-introduction simulations.
+
+    Returns per-replicate total locally acquired infections and a
+    (replicates x weeks) array of cumulative local infections.
+    """
+    totals = np.zeros(replicates, dtype=int)
+    cumulative = np.zeros((replicates, len(climate)), dtype=int)
+    for replicate in range(replicates):
+        series = simulate_host_vector_series(
+            climate,
+            species_name=species_name,
+            seed=seed + replicate,
+            importations_per_week=0.0,
+            initial_infectious=0,
+            initial_immune_fraction=immune_fraction,
+            vaccination_coverage=vaccination_coverage,
+            vaccine_efficacy=vaccine_efficacy,
+            introduction_schedule=[(introduction_week, introduction_size)],
+            temp_lag_weeks=temp_lag_weeks,
+            rain_lag_weeks=rain_lag_weeks,
+        )
+        running = series["local_infections"].cumsum().to_numpy()
+        cumulative[replicate] = running
+        totals[replicate] = int(running[-1])
+    return totals, cumulative
+
+
+def run_introduction_experiment(
+    climate: pd.DataFrame,
+    species_name: str = "ae_aegypti",
+    introduction_week: int = 10,
+    introduction_size: int = 1,
+    replicates: int = 100,
+    seed: int = 42,
+    immune_fraction: float = 0.0,
+    vaccination_coverage: float = 0.0,
+    vaccine_efficacy: float = 0.8,
+    thresholds: Sequence[int] = (10, 25, 100),
+    symptomatic_fraction: float = ILLUSTRATIVE_SYMPTOMATIC_FRACTION,
+    temp_lag_weeks: int = 0,
+    rain_lag_weeks: int = 0,
+    host_population: int = 100_000,
+) -> dict:
+    """Does a single viral introduction lead to sustained local transmission?
+
+    Summarises, over stochastic replicates, the probability of any local
+    transmission, the probability of reaching several local-infection
+    thresholds ('sustained' is not a biological constant, so several are
+    reported), time from introduction to each threshold, outbreak magnitude
+    among replicates that reach it, and a symptomatic-case burden translation.
+    """
+    if replicates < 1 or not thresholds or min(thresholds) < 1:
+        raise ValueError("replicates and thresholds must be positive.")
+    if introduction_size < 1 or not 0 <= introduction_week < len(climate):
+        raise ValueError("Introduction must be at least one case within the series.")
+    if not 0 <= symptomatic_fraction <= 1:
+        raise ValueError("symptomatic_fraction must be in [0, 1].")
+    totals, cumulative = _introduction_replicates(
+        climate,
+        species_name,
+        introduction_week,
+        introduction_size,
+        replicates,
+        seed,
+        immune_fraction,
+        vaccination_coverage,
+        vaccine_efficacy,
+        temp_lag_weeks,
+        rain_lag_weeks,
+    )
+    any_local = int((totals >= 1).sum())
+    by_threshold = {}
+    for threshold in sorted(set(int(value) for value in thresholds)):
+        reached = cumulative[:, -1] >= threshold
+        weeks_to_threshold = [
+            int(np.argmax(row >= threshold)) - introduction_week
+            for row in cumulative[reached]
+        ]
+        by_threshold[str(threshold)] = {
+            "probability": round(int(reached.sum()) / replicates, 4),
+            "wilson_95pct_interval": [
+                round(value, 4) for value in wilson_interval(int(reached.sum()), replicates)
+            ],
+            "median_weeks_from_introduction": (
+                float(np.median(weeks_to_threshold)) if weeks_to_threshold else None
+            ),
+            "median_final_local_infections_if_reached": (
+                float(np.median(totals[reached])) if reached.any() else None
+            ),
+        }
+    return {
+        "species": SPECIES[species_name].name,
+        "introduction_week": introduction_week,
+        "introduction_size": introduction_size,
+        "replicates": replicates,
+        "immune_fraction": immune_fraction,
+        "vaccination_coverage": vaccination_coverage,
+        "vaccine_efficacy": vaccine_efficacy,
+        "probability_any_local_infection": round(any_local / replicates, 4),
+        "sustained_transmission_by_local_infection_threshold": by_threshold,
+        "mean_local_infections_all_replicates": round(float(totals.mean()), 2),
+        "attack_rate_mean": round(float(totals.mean()) / host_population, 5),
+        "mean_symptomatic_cases_all_replicates": round(
+            float(totals.mean()) * symptomatic_fraction, 2
+        ),
+        "symptomatic_fraction_assumed": symptomatic_fraction,
+    }
+
+
+def compare_vaccination_paired(
+    climate: pd.DataFrame,
+    species_name: str = "ae_aegypti",
+    introduction_week: int = 10,
+    introduction_size: int = 1,
+    replicates: int = 100,
+    seed: int = 42,
+    immune_fraction: float = 0.0,
+    vaccination_coverage: float = 0.5,
+    vaccine_efficacy: float = 0.8,
+    temp_lag_weeks: int = 0,
+    rain_lag_weeks: int = 0,
+) -> dict:
+    """Paired no-vaccination vs vaccination counterfactual on shared seeds.
+
+    Each replicate uses the same seed in both arms. With stochastic binomial
+    draws the two trajectories diverge once their state sizes differ, so the
+    coupling is only partial (it is not exact common-random-numbers).
+    """
+    common = dict(
+        climate=climate,
+        species_name=species_name,
+        introduction_week=introduction_week,
+        introduction_size=introduction_size,
+        replicates=replicates,
+        seed=seed,
+        immune_fraction=immune_fraction,
+        vaccine_efficacy=vaccine_efficacy,
+        temp_lag_weeks=temp_lag_weeks,
+        rain_lag_weeks=rain_lag_weeks,
+    )
+    baseline, _ = _introduction_replicates(vaccination_coverage=0.0, **common)
+    vaccinated, _ = _introduction_replicates(
+        vaccination_coverage=vaccination_coverage, **common
+    )
+    averted = baseline - vaccinated
+    return {
+        "species": SPECIES[species_name].name,
+        "replicates": replicates,
+        "vaccination_coverage": vaccination_coverage,
+        "vaccine_efficacy": vaccine_efficacy,
+        "mean_local_infections_no_vaccination": round(float(baseline.mean()), 2),
+        "mean_local_infections_vaccination": round(float(vaccinated.mean()), 2),
+        "mean_infections_averted_per_replicate": round(float(averted.mean()), 2),
+        "infections_averted_2_5_to_97_5_percentile": [
+            round(float(value), 1) for value in np.quantile(averted, [0.025, 0.975])
+        ],
+        "coupling_note": (
+            "Same seed in both arms; coupling is partial, so per-replicate "
+            "differences include stochastic noise."
+        ),
+    }
+
+
+def serology_anchored_reporting_posterior(
+    reported_cases_total: int,
+    host_population: int,
+    seropositive: int,
+    sample_size: int,
+    symptomatic_fraction: float = 1.0,
+    pre_outbreak_seroprevalence: float = 0.0,
+    draws: int = 20_000,
+    seed: int = 42,
+) -> dict:
+    """Identify the reporting probability using a post-outbreak serosurvey.
+
+    Reported cases alone cannot separate the attack rate from the reporting
+    probability. A serosurvey (binomial, with a Beta(1, 1) prior) supplies the
+    attack rate, so reporting probability = reported / (infections x
+    symptomatic fraction). Draws that imply a probability above 1 are
+    inconsistent with the data and are discarded, and their share is reported.
+    This mirrors the anchoring idea used in the supervisor's CHIK_CLIM repository
+    in a much simpler, single-outbreak form; it is not that model.
+    """
+    if reported_cases_total < 0 or host_population < 1 or sample_size < 1:
+        raise ValueError("Counts and sample sizes must be positive.")
+    if not 0 <= seropositive <= sample_size:
+        raise ValueError("seropositive must be between 0 and sample_size.")
+    if not 0 < symptomatic_fraction <= 1 or not 0 <= pre_outbreak_seroprevalence < 1:
+        raise ValueError("Invalid symptomatic fraction or baseline seroprevalence.")
+    rng = np.random.default_rng(seed)
+    seroprevalence = rng.beta(
+        1 + seropositive, 1 + sample_size - seropositive, size=draws
+    )
+    attack_rate = np.clip(seroprevalence - pre_outbreak_seroprevalence, 0.0, 1.0)
+    infections = attack_rate * host_population
+    with np.errstate(divide="ignore", invalid="ignore"):
+        reporting = reported_cases_total / (infections * symptomatic_fraction)
+    consistent = np.isfinite(reporting) & (reporting <= 1.0)
+    if consistent.sum() < 10:
+        return {
+            "status": "serosurvey and reported cases are not jointly informative",
+            "share_of_draws_inconsistent_with_reporting_below_1": round(
+                1 - float(consistent.mean()), 4
+            ),
+        }
+    kept = reporting[consistent]
+    return {
+        "status": "ok",
+        "reporting_probability_posterior_median": round(float(np.median(kept)), 4),
+        "reporting_probability_95pct_interval": [
+            round(float(value), 4) for value in np.quantile(kept, [0.025, 0.975])
+        ],
+        "attack_rate_posterior_median": round(float(np.median(attack_rate)), 5),
+        "share_of_draws_inconsistent_with_reporting_below_1": round(
+            1 - float(consistent.mean()), 4
+        ),
+        "symptomatic_fraction_assumed": symptomatic_fraction,
+    }
+
+
 def audit_open_surveillance_csv(
     csv_path: str | Path, date_column: str, cases_column: str
 ) -> dict:
@@ -537,6 +890,19 @@ def audit_opendengue_csv(
     }
 
 
+EMERGENCE_SCENARIOS = {
+    "non_endemic_naive_population": {"immune_fraction": 0.0, "vaccination_coverage": 0.0},
+    "endemic_partial_prior_immunity": {"immune_fraction": 0.5, "vaccination_coverage": 0.0},
+    "non_endemic_pre_season_vaccination": {
+        "immune_fraction": 0.0,
+        "vaccination_coverage": 0.5,
+    },
+}
+# Introduction week per climate profile: spring/summer for the temperate profile
+# so that the introduction meets a seasonal window of vector activity.
+INTRODUCTION_WEEK = {"tropical": 10, "temperate": 26}
+
+
 def _write_outputs(
     outdir: Path,
     weeks: int,
@@ -545,11 +911,18 @@ def _write_outputs(
     observation_model: str,
     dispersion: float,
     importations_per_week: float,
+    climate_profile: str = "tropical",
+    temp_lag_weeks: int = 0,
+    rain_lag_weeks: int = 0,
 ) -> None:
     outdir.mkdir(parents=True, exist_ok=True)
-    climate = generate_synthetic_climate(weeks, seed)
+    climate = generate_synthetic_climate(weeks, seed, profile=climate_profile)
     series = simulate_host_vector_series(
-        climate, seed=seed, importations_per_week=importations_per_week
+        climate,
+        seed=seed,
+        importations_per_week=importations_per_week,
+        temp_lag_weeks=temp_lag_weeks,
+        rain_lag_weeks=rain_lag_weeks,
     )
     reports = observe_incidence(
         series["true_incidence"].to_numpy(),
@@ -577,6 +950,52 @@ def _write_outputs(
         seed=seed,
         importations_per_week=importations_per_week,
     )
+
+    experiments: dict[str, dict] = {}
+    for profile in ("tropical", "temperate"):
+        profile_climate = generate_synthetic_climate(weeks, seed, profile=profile)
+        week_of_introduction = min(INTRODUCTION_WEEK[profile], weeks - 1)
+        for scenario, settings in EMERGENCE_SCENARIOS.items():
+            for species_name in SPECIES:
+                experiments[f"{profile}/{scenario}/{species_name}"] = (
+                    run_introduction_experiment(
+                        profile_climate,
+                        species_name=species_name,
+                        introduction_week=week_of_introduction,
+                        replicates=replicates,
+                        seed=seed,
+                        temp_lag_weeks=temp_lag_weeks,
+                        rain_lag_weeks=rain_lag_weeks,
+                        **settings,
+                    )
+                )
+
+    onsets = int(series["true_incidence"].sum())
+    attack_rate = onsets / 100_000
+    serosurvey_size = 2_000
+    seropositive = int(
+        np.random.default_rng(seed + 1).binomial(serosurvey_size, attack_rate)
+    )
+    serology_demo = {
+        "note": (
+            "Simulation demonstration only. Latent incidence is known here; the "
+            "point is that a serosurvey makes the reporting probability "
+            "identifiable where reported cases alone do not."
+        ),
+        "true_reporting_probability_in_simulation": 0.28,
+        "reported_cases_total": int(reports.sum()),
+        "serosurvey_sample_size": serosurvey_size,
+        "seropositive": seropositive,
+        "posterior": serology_anchored_reporting_posterior(
+            int(reports.sum()),
+            100_000,
+            seropositive,
+            serosurvey_size,
+            symptomatic_fraction=1.0,
+            seed=seed,
+        ),
+    }
+
     series.to_csv(outdir / "models_pilot_synthetic_series.csv", index=False)
     summary = {
         "status": "synthetic proof-of-concept; not calibrated or for forecasting",
@@ -586,11 +1005,23 @@ def _write_outputs(
             "host_population": 100_000,
             "importations_per_week": importations_per_week,
             "establishment_threshold_peak_infectious_hosts": 25,
+            "climate_profile": climate_profile,
+            "temp_lag_weeks": temp_lag_weeks,
+            "rain_lag_weeks": rain_lag_weeks,
         },
         "species_parameters": {
             name: asdict(parameters) for name, parameters in SPECIES.items()
         },
         "monte_carlo": simulation,
+        "emergence_experiments": {
+            "design": (
+                "One introduced infectious host; no other importations; "
+                "'sustained' is reported at several local-infection thresholds. "
+                "Scenario settings (immunity 0.5, coverage 0.5, efficacy 0.8) "
+                "are illustrative, not estimates."
+            ),
+            "results": experiments,
+        },
         "observation_model": {
             "family": observation_model,
             "negative_binomial_dispersion": (
@@ -606,6 +1037,7 @@ def _write_outputs(
             ),
             "reports_after_simulation_horizon": int(reports[len(series) :].sum()),
         },
+        "serology_anchor_demonstration": serology_demo,
     }
     (outdir / "models_pilot_audit_summary.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"
@@ -625,6 +1057,11 @@ def main() -> None:
     )
     parser.add_argument("--nb-dispersion", type=float, default=10.0)
     parser.add_argument("--importations-per-week", type=float, default=0.03)
+    parser.add_argument(
+        "--climate-profile", choices=("tropical", "temperate"), default="tropical"
+    )
+    parser.add_argument("--temp-lag-weeks", type=int, default=0)
+    parser.add_argument("--rain-lag-weeks", type=int, default=0)
     parser.add_argument("--observed-csv", type=Path)
     parser.add_argument("--date-column", default="date")
     parser.add_argument("--cases-column", default="cases")
@@ -649,6 +1086,9 @@ def main() -> None:
             args.observation_model,
             args.nb_dispersion,
             args.importations_per_week,
+            args.climate_profile,
+            args.temp_lag_weeks,
+            args.rain_lag_weeks,
         )
     if args.observed_csv:
         audit = audit_open_surveillance_csv(

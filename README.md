@@ -14,6 +14,30 @@ affect vector development, biting, and survival; rainfall modifies available
 vector habitat. Repeated stochastic simulations summarize establishment and
 end-of-series fade-out frequencies with Wilson intervals.
 
+**Project-aligned additions (v2).** The simulator now represents the
+quantities named in the Joint PhD project objectives: (i) a *single viral
+introduction* followed by stochastic local transmission
+(`run_introduction_experiment`, reporting the probability of any local
+infection and of reaching several local-infection thresholds, time to threshold,
+and outbreak magnitude); (ii) prior population immunity
+(`initial_immune_fraction`); (iii) pre-season vaccination as all-or-nothing
+protection (`vaccination_coverage` x `vaccine_efficacy`) with a paired
+no-vaccination counterfactual (`compare_vaccination_paired`); (iv) a
+`temperate` synthetic climate profile for seasonal emergence windows in
+non-endemic settings; (v) pre-specified temperature/rainfall lags
+(`temp_lag_weeks`, `rain_lag_weeks`); (vi) imported versus locally acquired
+infections tracked separately; and (vii) a serology-anchored reporting model
+(`serology_anchored_reporting_posterior`) that makes the reporting probability
+identifiable from a serosurvey, in the spirit of the anchoring used in Hyolim
+Kang's CHIK_CLIM repository (a much simpler single-outbreak version, not that
+model). See `ALIGNMENT.md` for the mapping to the three objectives.
+
+**Correction (v2).** Host force of infection previously divided infectious
+vectors by *total vectors*, which removed vector abundance per host from
+transmission. It now divides by the host population
+(`host_force_of_infection`, Ross-Macdonald form) and is unit-tested. Results
+generated before this fix are superseded.
+
 The observation layer supports delayed Binomial reporting and
 Gamma–Poisson Negative Binomial counts. A Beta–Binomial grid likelihood
 marginalizes over candidate fixed reporting delays and returns posterior
@@ -39,6 +63,12 @@ python -m pip install -r requirements.txt
 python models_pilot_mechanistic.py --weeks 156 --replicates 100 --seed 42
 python -m unittest discover -s tests -v
 ```
+
+Scenario options: `--climate-profile {tropical,temperate}`,
+`--temp-lag-weeks N`, `--rain-lag-weeks N`. The audit summary JSON now includes an
+`emergence_experiments` block (two climate profiles x three illustrative
+immunity/vaccination scenarios x two species) and a
+`serology_anchor_demonstration` block.
 
 Choose `--observation-model negative_binomial` to run the overdispersed
 Gamma–Poisson observation layer (`--nb-dispersion` controls its shape).
@@ -73,10 +103,12 @@ and the specific version used:
 ## Assumptions and research boundaries
 
 Thermal curves, transmission probabilities, vector-to-host ratio, importation
-rate, and reporting settings are explicit illustrative defaults, **not
+rate, immunity and vaccine settings, the symptomatic fraction (0.524, borrowed
+from Kang's CHIK_vaccine_impact repository as a structural placeholder), and
+reporting settings are explicit illustrative defaults, **not
 literature-calibrated species estimates**. Importations enter the infectious
-host compartment directly; interventions, spatial structure, immunity
-heterogeneity, and climate-data uncertainty are not represented. Sensitivity
+host compartment directly; age structure, spatial structure, human mobility, waning immunity,
+immunity heterogeneity, and climate-data uncertainty are not represented. Sensitivity
 analysis and empirical calibration are required before scientific
 interpretation. Validate source licences, case definitions, time zones,
 geographic aggregation, and missingness before importing open data. Never
